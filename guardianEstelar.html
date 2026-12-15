@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Guardián Estelar</title>
+<meta name="claude:search" content="Juego espacial de estilo Breakout para navegador. Manejas una nave con ratón, dedo o flechas y disparas una bola de plasma contra campos de asteroides sobre un fondo de estrellas. Tiene escudos, niveles, cápsulas con bonus (nave ancha, tiempo lento, reparación, láser, barrera, bomba, estrellas y averías peligrosas), sonido y récord guardado.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+  --bg:#eef0f6;--card:#ffffff;--ink:#1d2233;--muted:#6a7186;--btn:#e3e6f0;--accent:#4a5be0;--field:#f7f8fc;--ball:#1d2233;--pad:#4a5be0;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#10121c;--card:#181b29;--ink:#eceffa;--muted:#9097b0;--btn:#262a3d;--accent:#7a8cff;--field:#10121c;--ball:#ffffff;--pad:#7a8cff;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#10121c;--card:#181b29;--ink:#eceffa;--muted:#9097b0;--btn:#262a3d;--accent:#7a8cff;--field:#10121c;--ball:#ffffff;--pad:#7a8cff;
+}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
+  background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:16px}
+.wrap{width:100%;max-width:420px;background:var(--card);border-radius:20px;padding:18px;box-shadow:0 8px 30px rgba(0,0,0,.14)}
+.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+h1{margin:0;font-size:1.3rem}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:10px}
+.stat{background:var(--btn);border-radius:10px;padding:6px 4px;text-align:center;font-size:.7rem;color:var(--muted)}
+.stat b{display:block;font-size:1rem;color:var(--ink);font-variant-numeric:tabular-nums}
+.fx{height:20px;overflow:hidden;white-space:nowrap;font-size:.74rem;color:var(--accent);margin-bottom:4px;font-weight:600}
+.board{position:relative}
+canvas{display:block;width:100%;height:auto;border-radius:12px;background:#060818;touch-action:none;cursor:none}
+.overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:10px;background:rgba(6,8,24,.9);color:#eaf0ff;border-radius:12px;text-align:center;padding:16px}
+.overlay.hide{display:none}
+.overlay h2{margin:0;font-size:1.5rem}
+.overlay p{margin:0;color:#aab6e0;font-size:.88rem;line-height:1.5}
+button{font:inherit;border:0;cursor:pointer;color:var(--ink);background:var(--btn);border-radius:12px;padding:8px 14px}
+button.primary{background:var(--accent);color:#fff;font-weight:600;padding:12px 28px}
+.foot{display:flex;justify-content:space-between;align-items:center;margin-top:12px;font-size:.78rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1>🚀 Guardián Estelar</h1><button id="snd" aria-label="Sonido">🔊</button></div>
+  <div class="stats">
+    <div class="stat">Puntos<b id="score">0</b></div>
+    <div class="stat">Nivel<b id="lvl">1</b></div>
+    <div class="stat">Escudos<b id="lives">3</b></div>
+    <div class="stat">Récord<b id="best">0</b></div>
+  </div>
+  <div class="fx" id="fx"></div>
+  <div class="board">
+    <canvas id="c" width="400" height="500"></canvas>
+    <div class="overlay" id="ov">
+      <h2 id="ovT">¡Defiende la galaxia!</h2>
+      <p id="ovP">Mueve tu nave con el ratón, el dedo o las flechas.<br>Toca o pulsa espacio para disparar la bola de plasma y limpiar el campo de asteroides.<br>Recoge cápsulas: <b>W</b> nave ancha · <b>S</b> tiempo lento · <b>♥</b> reparación · <b>L</b> láser · <b>B</b> barrera · <b>✹</b> bomba · <b>★</b> +50 · <b>!</b> avería (¡evítala!)</p>
+      <button class="primary" id="go">Jugar</button>
+    </div>
+  </div>
+  <div class="foot"><span>Espacio = lanzar / pausa</span><button id="pause">Pausa</button></div>
+</div>
+<script>
+(function(){
+  var W=400,H=500,cv=document.getElementById("c"),ctx=cv.getContext("2d");
+  var $=function(id){return document.getElementById(id)};
+  var scoreEl=$("score"),lvlEl=$("lvl"),livesEl=$("lives"),bestEl=$("best"),fxEl=$("fx"),ov=$("ov"),ovT=$("ovT"),ovP=$("ovP");
+  var sound=true,actx=null,best=0;
+  try{best=parseInt(localStorage.getItem("breakout-best"),10)||0}catch(e){}
+  bestEl.textContent=best;
+  var PY=H-30,PH=10,R=6,COLS=8,BW=44,BH=16,GAP=4,OX=10,OY=50;
+  var shots=[],boom=[],laserT=0,shrinkT=0,barrier=false,lastShot=0;
+  var pad,ball,bricks,drops,score,lives,level,wideT,slowT,state="idle",last=0,left=false,right=false,raf;
+
+  function css(v){return getComputedStyle(document.documentElement).getPropertyValue(v).trim()}
+  function beep(f,d,t){
+    if(!sound)return;
+    try{
+      actx=actx||new (window.AudioContext||window.webkitAudioContext)();
+      var o=actx.createOscillator(),g=actx.createGain();
+      o.type=t||"square";o.frequency.value=f;g.gain.value=.04;
+      o.connect(g);g.connect(actx.destination);o.start();
+      g.gain.exponentialRampToValueAtTime(.0001,actx.currentTime+d);o.stop(actx.currentTime+d);
+    }catch(e){}
+  }
+
+  function buildLevel(){
+    bricks=[];drops=[];
+    var rows=Math.min(8,3+level);
+    for(var r=0;r<rows;r++)for(var c=0;c<COLS;c++){
+      bricks.push({x:OX+c*(BW+GAP),y:OY+r*(BH+GAP),r:r,hp:(level>=3&&r<2)?2:1,alive:true});
+    }
+  }
+  function resetBall(){
+    ball={x:pad.x,y:PY-R-1,vx:0,vy:0,stuck:true};
+  }
+  function baseSpeed(){return Math.min(7.5,4.6+(level-1)*.4)*(slowT>0?.65:1)}
+  function newGame(){
+    score=0;lives=3;level=1;wideT=0;slowT=0;laserT=0;shrinkT=0;barrier=false;shots=[];boom=[];
+    pad={x:W/2,w:70};buildLevel();resetBall();hud();
+    state="ready";ov.classList.add("hide");
+    cancelAnimationFrame(raf);last=performance.now();raf=requestAnimationFrame(loop);
+  }
+  function hud(){
+    scoreEl.textContent=score;lvlEl.textContent=level;livesEl.textContent=lives;
+    var t=[];if(wideT>0)t.push("W nave ancha "+Math.ceil(wideT)+"s");if(slowT>0)t.push("S tiempo lento "+Math.ceil(slowT)+"s");if(laserT>0)t.push("L láser "+Math.ceil(laserT)+"s");if(shrinkT>0)t.push("! avería "+Math.ceil(shrinkT)+"s");if(barrier)t.push("B barrera");
+    fxEl.textContent=t.join("  ·  ");
+  }
+  function launch(){
+    if(state!=="ready")return;
+    state="play";var a=(-90+(Math.random()*40-20))*Math.PI/180,s=baseSpeed();
+    ball.vx=Math.cos(a)*s;ball.vy=Math.sin(a)*s;ball.stuck=false;beep(500,.08);
+  }
+  function gameOver(){
+    state="over";
+    var rec=score>best;
+    if(rec){best=score;bestEl.textContent=best;try{localStorage.setItem("breakout-best",best)}catch(e){}}
+    ovT.textContent=rec&&score>0?"¡Récord galáctico!":"Misión fallida";
+    ovP.textContent=score+" puntos · nivel "+level;
+    $("go").textContent="Jugar otra vez";ov.classList.remove("hide");beep(150,.5,"sawtooth");
+  }
+  function togglePause(){
+    if(state==="play"||state==="ready"){
+      ov.dataset.prev=state;state="pause";ovT.textContent="Pausa";ovP.textContent="Pulsa espacio para seguir";
+      $("go").textContent="Continuar";ov.classList.remove("hide");
+    }else if(state==="pause"){
+      state=ov.dataset.prev||"play";ov.classList.add("hide");last=performance.now();raf=requestAnimationFrame(loop);
+    }
+  }
+
+  function loop(now){
+    if(state==="idle"||state==="over"||state==="pause")return;
+    var dt=Math.min(32,now-last)/16.67;last=now;
+    if(left)pad.x-=7*dt;if(right)pad.x+=7*dt;
+    var tw=shrinkT>0?44:(wideT>0?110:70);pad.w+=(tw-pad.w)*.2*dt;
+    pad.x=Math.max(pad.w/2,Math.min(W-pad.w/2,pad.x));
+    if(wideT>0)wideT-=dt/60;if(slowT>0)slowT-=dt/60;if(shrinkT>0)shrinkT-=dt/60;
+    if(laserT>0){laserT-=dt/60;if(state==="play"&&now-lastShot>330){lastShot=now;shots.push({x:pad.x-pad.w/2+8,y:PY},{x:pad.x+pad.w/2-8,y:PY});beep(900,.03,"sawtooth")}}
+    shots.forEach(function(s){
+      s.y-=9*dt;
+      for(var i=0;i<bricks.length;i++){var b=bricks[i];
+        if(b.alive&&s.x>=b.x&&s.x<=b.x+BW&&s.y<=b.y+BH&&s.y>=b.y-8){hitBrick(b,false);s.y=-99;break}}
+    });
+    shots=shots.filter(function(s){return s.y>-10});
+    if(state==="ready"){ball.x=pad.x;ball.y=PY-R-1}
+    else step(dt);
+    drops.forEach(function(d){
+      d.y+=2*dt;
+      if(d.y>PY-8&&d.y<PY+PH&&Math.abs(d.x-pad.x)<pad.w/2+8){d.got=true;apply(d.t)}
+    });
+    drops=drops.filter(function(d){return !d.got&&d.y<H+20});
+    hud();draw();raf=requestAnimationFrame(loop);
+  }
+  var TYPES=["W","S","H","L","B","O","*","!","*","W"],DCOL={W:"#2f8fd6",S:"#2fae6a",H:"#e0456b",L:"#d49a10",B:"#8a5cf0",O:"#e8742a","*":"#c9a227","!":"#b02a2a"};
+  function spawnDrop(b){if(Math.random()<.2)drops.push({x:b.x+BW/2,y:b.y,t:TYPES[Math.floor(Math.random()*TYPES.length)]})}
+  function hitBrick(b,force){
+    if(!b.alive)return;
+    b.hp-=force?9:1;
+    if(b.hp<=0){b.alive=false;score+=5*(8-b.r);beep(600+b.r*40,.05);boom.push({x:b.x+BW/2,y:b.y+BH/2,t:0});spawnDrop(b)}
+  }
+  function drawFx(){
+    if(barrier){ctx.fillStyle="#b48cff";ctx.shadowBlur=10;ctx.shadowColor="#b48cff";ctx.fillRect(0,H-6,W,3);ctx.shadowBlur=0}
+    ctx.fillStyle="#ffd54a";shots.forEach(function(s){ctx.fillRect(s.x-1.5,s.y-10,3,10)});
+    boom=boom.filter(function(e){e.t+=1;ctx.strokeStyle="rgba(255,190,90,"+(1-e.t/14)+")";ctx.lineWidth=3;ctx.beginPath();ctx.arc(e.x,e.y,e.t*2.2,0,7);ctx.stroke();return e.t<14});
+  }
+  function apply(t){
+    beep(880,.12,"triangle");
+    if(t==="W")wideT=12;else if(t==="S"){slowT=10;var m=Math.hypot(ball.vx,ball.vy)||1,s=baseSpeed();ball.vx*=s/m;ball.vy*=s/m}
+    else if(t==="H")lives=Math.min(5,lives+1);
+    else if(t==="L"){laserT=10;lastShot=0}
+    else if(t==="B")barrier=true;
+    else if(t==="*")score+=50;
+    else if(t==="!"){shrinkT=8;beep(120,.3,"sawtooth")}
+    else if(t==="O"){bricks.filter(function(b){return b.alive}).sort(function(){return Math.random()-.5}).slice(0,7).forEach(function(b){hitBrick(b,true)});beep(110,.4,"sawtooth")}
+    score+=10;
+  }
+  function step(dt){
+    ball.x+=ball.vx*dt;ball.y+=ball.vy*dt;
+    if(ball.x<R){ball.x=R;ball.vx=Math.abs(ball.vx);beep(300,.03)}
+    if(ball.x>W-R){ball.x=W-R;ball.vx=-Math.abs(ball.vx);beep(300,.03)}
+    if(ball.y<R){ball.y=R;ball.vy=Math.abs(ball.vy);beep(300,.03)}
+    if(ball.vy>0&&ball.y+R>=PY&&ball.y+R<=PY+PH+8&&Math.abs(ball.x-pad.x)<=pad.w/2+R){
+      var k=(ball.x-pad.x)/(pad.w/2),a=(-90+k*62)*Math.PI/180,s=baseSpeed();
+      ball.vx=Math.cos(a)*s;ball.vy=Math.sin(a)*s;ball.y=PY-R;beep(420,.04);
+    }
+    for(var i=0;i<bricks.length;i++){
+      var b=bricks[i];if(!b.alive)continue;
+      var cx=Math.max(b.x,Math.min(ball.x,b.x+BW)),cy=Math.max(b.y,Math.min(ball.y,b.y+BH));
+      var dx=ball.x-cx,dy=ball.y-cy;
+      if(dx*dx+dy*dy<=R*R){
+        if(Math.abs(dx)>Math.abs(dy))ball.vx=dx>0?Math.abs(ball.vx):-Math.abs(ball.vx);
+        else ball.vy=dy>0?Math.abs(ball.vy):-Math.abs(ball.vy);
+        b.hp--;
+        if(b.hp<=0){
+          b.alive=false;score+=10*(8-b.r>0?8-b.r:1)/2|0||5;beep(600+b.r*40,.06);
+          boom.push({x:b.x+BW/2,y:b.y+BH/2,t:0});spawnDrop(b);
+        }else beep(350,.05);
+        break;
+      }
+    }
+    if(!bricks.some(function(b){return b.alive})){
+      level++;buildLevel();resetBall();state="ready";beep(900,.25,"triangle");
+    }
+    if(barrier&&ball.vy>0&&ball.y+R>=H-6){barrier=false;ball.vy=-Math.abs(ball.vy);ball.y=H-6-R;beep(500,.1,"triangle")}
+    if(ball.y>H+R){
+      lives--;beep(180,.3,"sawtooth");
+      if(lives<=0){hud();draw();return gameOver()}
+      resetBall();state="ready";
+    }
+  }
+
+  var stars=[];for(var si=0;si<60;si++)stars.push({x:Math.random()*W,y:Math.random()*H,s:Math.random()*1.6+.4});
+  function drawSpace(){
+    var g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,"#080c2a");g.addColorStop(1,"#1d0f3d");
+    ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+    ctx.fillStyle="rgba(120,90,220,.16)";ctx.beginPath();ctx.arc(320,110,64,0,7);ctx.fill();
+    ctx.fillStyle="rgba(255,140,90,.10)";ctx.beginPath();ctx.arc(70,330,42,0,7);ctx.fill();
+    var t=performance.now()/500;
+    stars.forEach(function(s){
+      s.y+=s.s*.12;if(s.y>H){s.y=0;s.x=Math.random()*W}
+      ctx.fillStyle="rgba(255,255,255,"+(.35+.55*Math.abs(Math.sin(t+s.x)))+")";
+      ctx.fillRect(s.x,s.y,s.s,s.s);
+    });
+  }
+  function draw(){
+    drawSpace();
+    bricks.forEach(function(b){
+      if(!b.alive)return;
+      ctx.fillStyle=b.hp>1?"hsl(200,50%,64%)":"hsl("+(15+b.r*12)+",32%,"+(36+b.r*3)+"%)";
+      ctx.beginPath();ctx.ellipse(b.x+BW/2,b.y+BH/2,BW/2,BH/2+1,0,0,7);ctx.fill();
+      ctx.fillStyle="rgba(0,0,0,.25)";ctx.beginPath();ctx.arc(b.x+BW*.35,b.y+BH*.45,3,0,7);ctx.fill();
+      ctx.beginPath();ctx.arc(b.x+BW*.68,b.y+BH*.58,2,0,7);ctx.fill();
+    });
+    drops.forEach(function(d){
+      ctx.fillStyle=DCOL[d.t];
+      ctx.beginPath();ctx.roundRect(d.x-12,d.y-8,24,16,6);ctx.fill();
+      ctx.fillStyle="#fff";ctx.font="bold 12px system-ui";ctx.textAlign="center";ctx.textBaseline="middle";
+      ctx.fillText(d.t==="H"?"♥":d.t==="*"?"★":d.t==="O"?"✹":d.t,d.x,d.y+1);
+    });
+    drawFx();ctx.fillStyle=css("--pad");
+    ctx.beginPath();ctx.moveTo(pad.x-pad.w/2,PY+PH);ctx.lineTo(pad.x-pad.w/2+10,PY);ctx.lineTo(pad.x+pad.w/2-10,PY);ctx.lineTo(pad.x+pad.w/2,PY+PH);ctx.closePath();ctx.fill();
+    ctx.fillStyle="#9ff0ff";ctx.beginPath();ctx.arc(pad.x,PY+1,6,Math.PI,0);ctx.fill();
+    ctx.fillStyle="#ff9f43";var fl=4+Math.random()*5;
+    [-1,1].forEach(function(k){var fx=pad.x+k*pad.w/4;ctx.beginPath();ctx.moveTo(fx-4,PY+PH);ctx.lineTo(fx+4,PY+PH);ctx.lineTo(fx,PY+PH+fl);ctx.closePath();ctx.fill()});
+    ctx.shadowBlur=16;ctx.shadowColor="#66ccff";ctx.fillStyle="#ffffff";ctx.beginPath();ctx.arc(ball.x,ball.y,R,0,7);ctx.fill();ctx.shadowBlur=0;
+    if(state==="ready"){
+      ctx.fillStyle="#aab6e0";ctx.font="13px system-ui";ctx.textAlign="center";
+      ctx.fillText("Toca o pulsa espacio para disparar",W/2,H/2+60);
+    }
+  }
+
+  function moveTo(clientX){
+    var r=cv.getBoundingClientRect();pad.x=(clientX-r.left)/r.width*W;
+  }
+  cv.addEventListener("mousemove",function(e){if(pad)moveTo(e.clientX)});
+  cv.addEventListener("touchmove",function(e){if(pad)moveTo(e.touches[0].clientX)},{passive:true});
+  cv.addEventListener("touchstart",function(e){if(pad){moveTo(e.touches[0].clientX);launch()}},{passive:true});
+  cv.addEventListener("click",launch);
+  document.addEventListener("keydown",function(e){
+    if(e.key==="ArrowLeft"||e.key==="a"){left=true;e.preventDefault()}
+    if(e.key==="ArrowRight"||e.key==="d"){right=true;e.preventDefault()}
+    if(e.code==="Space"){
+      e.preventDefault();
+      if(state==="idle"||state==="over")newGame();
+      else if(state==="ready")launch();
+      else togglePause();
+    }
+  });
+  document.addEventListener("keyup",function(e){
+    if(e.key==="ArrowLeft"||e.key==="a")left=false;
+    if(e.key==="ArrowRight"||e.key==="d")right=false;
+  });
+  $("go").onclick=function(){state==="pause"?togglePause():newGame()};
+  $("pause").onclick=togglePause;
+  $("snd").onclick=function(){sound=!sound;this.textContent=sound?"🔊":"🔇"};
+
+  pad={x:W/2,w:70};level=1;buildLevel();resetBall();draw();
+})();
+</script>
+</body>
+</html>
